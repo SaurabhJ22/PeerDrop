@@ -54,7 +54,7 @@ Sender Browser → Socket.io Signaling Server → Receiver Browser
 ### Clone Repository
 
 ```bash
-git clone https://github.com/aarti773/PeerDrop.git
+git clone https://github.com/SaurabhJ22/PeerDrop.git
 cd PeerDrop
 ```
 
@@ -117,4 +117,4 @@ https://peerdrop-production-4a15.up.railway.app
 
 ## Author
 
-Aarti
+[Saurabh](https://github.com/SaurabhJ22)
