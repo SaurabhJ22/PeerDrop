@@ -1,5 +1,7 @@
 # PeerDrop
 
+[Live demo](https://peerdrop-production-b92912fb.up.railway.app/)
+
 PeerDrop is a decentralized peer-to-peer file sharing application built using React, WebRTC, Socket.io, and Node.js.
 
 Files are transferred directly between browsers without being stored on any central server, ensuring privacy and low-latency transfers.
