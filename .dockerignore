@@ -1,0 +1,14 @@
+*
+!client/
+!server/
+client/*
+server/*
+!client/src/
+!client/public/
+!client/package*.json
+!client/index.html
+!client/vite.config.js
+!server/src/
+!server/package*.json
+**/.env*
+**/node_modules

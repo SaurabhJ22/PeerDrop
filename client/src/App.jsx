@@ -3,9 +3,11 @@ import socket from "./config/socket";
 import { createPeerConnection } from "./utils/webrtc";
 import { calculateSHA256 } from "./utils/hash";
 
+const initialRoom = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
+
 function App() {
-  const [roomId, setRoomId] = useState("");
-  const [joinInput, setJoinInput] = useState("");
+  const [roomId, setRoomId] = useState(initialRoom);
+  const [joinInput, setJoinInput] = useState(initialRoom);
   const [users, setUsers] = useState([]);
   const [status, setStatus] = useState("Not connected to any room");
   const [selectedFile, setSelectedFile] = useState(null);
@@ -16,8 +18,6 @@ const [sendProgress, setSendProgress] = useState(0);
 const [receiveProgress, setReceiveProgress] = useState(0);
 const [transferStatus, setTransferStatus] = useState("Idle");
 const [isSending, setIsSending] = useState(false);
-const [senderHash, setSenderHash] = useState("");
-const [receiverHash, setReceiverHash] = useState("");
 const [hashStatus, setHashStatus] = useState("Not verified");
 const [sendSpeed, setSendSpeed] = useState("0 MB/s");
 const [receiveSpeed, setReceiveSpeed] = useState("0 MB/s");
@@ -86,12 +86,14 @@ peerConnection.oniceconnectionstatechange = () => {
 };
         dataChannelRef.current.onmessage = async (event) => {
   if (event.data instanceof ArrayBuffer) {
+    const info = receivedFileInfoRef.current;
+    if (!info || !event.data.byteLength || info.bytes + event.data.byteLength > info.size) {
+      event.target.close();
+      return;
+    }
+    info.bytes += event.data.byteLength;
     receivedChunksRef.current.push(event.data);
-     const receivedBytes = receivedChunksRef.current.reduce(
-    (total, chunk) => total + chunk.byteLength,
-    0
-  );
-
+    const receivedBytes = info.bytes;
   if (receivedFileInfoRef.current?.size) {
     setReceiveProgress(
       Math.round((receivedBytes / receivedFileInfoRef.current.size) * 100)
@@ -111,7 +113,13 @@ if (elapsedSeconds > 0) {
 
     if (data.type === "file-meta") {
       receivedChunksRef.current = [];
-      receivedFileInfoRef.current = data;
+      if (!Number.isSafeInteger(data.size) || data.size < 0 || data.size > 50 * 1024 * 1024 ||
+          typeof data.name !== "string" || typeof data.mimeType !== "string") {
+        event.target.close();
+        return;
+      }
+      receivedFileInfoRef.current = { ...data, bytes: 0 };
+      setHashStatus("Not verified");
       setReceivedFileInfo(data);
       setReceiveProgress(0);
       setReceiveSpeed("0 MB/s");
@@ -121,13 +129,15 @@ receiveStartTimeRef.current = Date.now();
     }
 
     if (data.type === "file-complete") {
+      const info = receivedFileInfoRef.current;
+      if (!info || info.bytes !== info.size) return;
+      receivedFileInfoRef.current = null;
       const fileBlob = new Blob(receivedChunksRef.current, {
-        type: receivedFileInfoRef.current?.mimeType || "application/octet-stream",
+        type: info.mimeType || "application/octet-stream",
       });
 const calculatedHash = await calculateSHA256(fileBlob);
-setReceiverHash(calculatedHash);
 
-if (calculatedHash === receivedFileInfoRef.current?.hash) {
+if (calculatedHash === info.hash) {
   setHashStatus("Verified");
 } else {
   setHashStatus("Hash mismatch");
@@ -138,7 +148,7 @@ if (calculatedHash === receivedFileInfoRef.current?.hash) {
       const link = document.createElement("a");
 
       link.href = downloadUrl;
-      link.download = receivedFileInfoRef.current?.name || "received-file";
+      link.download = info.name || "received-file";
       link.click();
 setTransferStatus("Transfer Complete");
       URL.revokeObjectURL(downloadUrl);
@@ -155,18 +165,23 @@ setTransferStatus("Transfer Complete");
   };
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const roomFromUrl = params.get("room");
-
-    if (roomFromUrl) {
-      const formattedRoomId = roomFromUrl.toUpperCase();
-      setRoomId(formattedRoomId);
-      setJoinInput(formattedRoomId);
-      socket.emit("join-room", formattedRoomId);
-    }
-  }, []);
-
-  useEffect(() => {
+    const join = () => {
+      if (roomId) socket.emit("join-room", roomId);
+    };
+    socket.on("connect", join);
+    socket.on("room-error", reason => {
+      setRoomId("");
+      setUsers([]);
+      setStatus(reason);
+    });
+    socket.on("disconnect", () => {
+      peerConnectionRef.current?.close();
+      peerConnectionRef.current = null;
+      dataChannelRef.current = null;
+      setUsers([]);
+      setStatus("Disconnected. Reconnecting…");
+    });
+    if (socket.connected) join();
     socket.on("room-joined", ({ roomId, users }) => {
       setStatus(`Joined room ${roomId}`);
       setUsers(users);
@@ -248,6 +263,9 @@ setTransferStatus("Transfer Complete");
     });
 
     return () => {
+      socket.off("connect", join);
+      socket.off("room-error");
+      socket.off("disconnect");
       socket.off("room-joined");
       socket.off("user-joined");
       socket.off("webrtc-offer");
@@ -258,10 +276,9 @@ setTransferStatus("Transfer Complete");
   }, [roomId]);
 
   const createRoom = () => {
-    const newRoomId = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const newRoomId = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, "0")).join("").toUpperCase();
     setRoomId(newRoomId);
     setJoinInput(newRoomId);
-    socket.emit("join-room", newRoomId);
   };
 
   const joinRoom = () => {
@@ -269,7 +286,6 @@ setTransferStatus("Transfer Complete");
 
     const formattedRoomId = joinInput.trim().toUpperCase();
     setRoomId(formattedRoomId);
-    socket.emit("join-room", formattedRoomId);
   };
 
   const handleFileChange = (event) => {
@@ -286,16 +302,6 @@ setTransferStatus("Transfer Complete");
 
 
     setSelectedFile(file);
-    if (dataChannelRef.current?.readyState === "open") {
-  dataChannelRef.current.send(
-    JSON.stringify({
-      type: "file-meta",
-      name: file.name,
-      size: file.size,
-      mimeType: file.type || "Unknown",
-    })
-  );
-}
   };
 const handleDrop = (event) => {
   event.preventDefault();
@@ -328,15 +334,16 @@ const handleDragOver = (event) => {
     alert("Data channel is not open yet.");
     return;
   }
+const channel = dataChannelRef.current;
+try {
 setSendProgress(0);
 setSendSpeed("0 MB/s");
 sendStartTimeRef.current = Date.now();
 setTransferStatus("Sending...");
 setIsSending(true);
 const fileHash = await calculateSHA256(selectedFile);
-setSenderHash(fileHash);
 setHashStatus("Hash calculated");
-dataChannelRef.current.send(
+channel.send(
   JSON.stringify({
     type: "file-meta",
     name: selectedFile.name,
@@ -353,7 +360,11 @@ dataChannelRef.current.send(
     const chunk = selectedFile.slice(offset, offset + chunkSize);
     const arrayBuffer = await chunk.arrayBuffer();
 
-    dataChannelRef.current.send(arrayBuffer);
+    while (channel.bufferedAmount > 1024 * 1024) {
+      if (channel.readyState !== "open") throw new Error("Channel closed");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    channel.send(arrayBuffer);
 
     offset += chunkSize;
     setSendProgress(
@@ -367,13 +378,17 @@ if (elapsedSeconds > 0) {
 }
   }
 
-  dataChannelRef.current.send(
+  channel.send(
     JSON.stringify({
       type: "file-complete",
     })
   );
   setTransferStatus("Transfer Complete");
-  setIsSending(false);
+  } catch {
+    setTransferStatus("Transfer interrupted");
+  } finally {
+    setIsSending(false);
+  }
 };
 
   const shareLink = roomId ? `${window.location.origin}?room=${roomId}` : "";
@@ -382,7 +397,8 @@ if (elapsedSeconds > 0) {
     <div style={{ padding: "2rem" }}>
       <h1>PeerDrop</h1>
 
-      <button onClick={createRoom}>Create Room</button>
+      {!roomId && <p role="status">{status}</p>}
+      <button disabled={!!roomId} onClick={createRoom}>Create Room</button>
 
       {roomId && (
         <div>
@@ -406,7 +422,7 @@ if (elapsedSeconds > 0) {
         onChange={(e) => setJoinInput(e.target.value)}
       />
 
-      <button onClick={joinRoom}>Join Room</button>
+      <button disabled={!!roomId} onClick={joinRoom}>Join Room</button>
 
       {roomId && role === "Sender" && (
         <div style={{ marginTop: "2rem" }}>

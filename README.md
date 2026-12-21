@@ -76,13 +76,10 @@ npm run dev
 
 ## Environment Variables
 
-### Client
+The frontend uses the current origin for Socket.IO. During local development,
+Vite proxies signaling to port 5000. No frontend environment variables are required.
 
-```env
-VITE_SERVER_URL=http://localhost:5000
-```
-
-### Server
+### Server (local development)
 
 ```env
 PORT=5000
@@ -91,21 +88,10 @@ CLIENT_URL=http://localhost:5173
 
 ## Deployment
 
-Frontend:
-
-* Vercel
-
-Backend:
-
-* Railway
-
-## Live Demo
-
-Frontend:
-https://peer-drop-two.vercel.app
-
-Backend:
-https://peerdrop-production-4a15.up.railway.app
+Build the root Dockerfile and expose the server over HTTPS. The server serves
+the React build and handles signaling on the same port. Set `PORT` to the
+hosting provider's assigned port (default 5000). Use `/health` for health checks.
+Run one replica because room membership is stored in memory.
 
 ## Future Improvements
 

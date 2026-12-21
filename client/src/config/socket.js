@@ -1,5 +1,4 @@
 import { io } from "socket.io-client";
 
-const socket = io(import.meta.env.VITE_SERVER_URL);
-
-export default socket;
+// Production and the Vite development proxy both use the page's origin.
+export default io();
