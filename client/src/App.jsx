@@ -12,7 +12,9 @@ function App() {
   const [status, setStatus] = useState("Not connected to any room");
   const [selectedFile, setSelectedFile] = useState(null);
   const [peerStatus, setPeerStatus] = useState("Peer not connected");
-  const [message, setMessage] = useState("");
+  const [copyText, setCopyText] = useState("Copy link");
+  const [online, setOnline] = useState(socket.connected);
+  const relay = useRef(null);
 const [receivedFileInfo, setReceivedFileInfo] = useState(null);
 const [sendProgress, setSendProgress] = useState(0);
 const [receiveProgress, setReceiveProgress] = useState(0);
@@ -32,7 +34,7 @@ const receiveStartTimeRef = useRef(null);
     users.length > 0 && users[0] === socket.id ? "Sender" : "Receiver";
 
   const setupPeerConnection = (currentRoomId, isSender) => {
-    const peerConnection = createPeerConnection();
+    const peerConnection = createPeerConnection(relay.current);
     peerConnectionRef.current = peerConnection;
 
     peerConnection.onicecandidate = (event) => {
@@ -50,7 +52,7 @@ const receiveStartTimeRef = useRef(null);
     peerConnection.connectionState === "failed" ||
     peerConnection.connectionState === "closed"
   ) {
-    setPeerStatus("Peer disconnected");
+    setPeerStatus(peerConnection.connectionState === "failed" ? "Connection failed" : "Peer disconnected");
     setTransferStatus("Peer disconnected");
   } else {
     setPeerStatus(peerConnection.connectionState);
@@ -65,7 +67,7 @@ peerConnection.oniceconnectionstatechange = () => {
 
       dataChannel.onopen = () => {
         setPeerStatus("Data channel open");
-          dataChannel.send("Hello from sender");
+          
       };
 
       dataChannel.onclose = () => {
@@ -155,7 +157,7 @@ setTransferStatus("Transfer Complete");
       return;
     }
   } catch {
-    setMessage(event.data);
+    setTransferStatus("Could not read transfer");
   }
 };
       };
@@ -166,6 +168,7 @@ setTransferStatus("Transfer Complete");
 
   useEffect(() => {
     const join = () => {
+      setOnline(true);
       if (roomId) socket.emit("join-room", roomId);
     };
     socket.on("connect", join);
@@ -175,6 +178,7 @@ setTransferStatus("Transfer Complete");
       setStatus(reason);
     });
     socket.on("disconnect", () => {
+      setOnline(false);
       peerConnectionRef.current?.close();
       peerConnectionRef.current = null;
       dataChannelRef.current = null;
@@ -182,12 +186,14 @@ setTransferStatus("Transfer Complete");
       setStatus("Disconnected. Reconnecting…");
     });
     if (socket.connected) join();
-    socket.on("room-joined", ({ roomId, users }) => {
+    socket.on("room-joined", ({ roomId, users, turn }) => {
+      relay.current = turn;
       setStatus(`Joined room ${roomId}`);
       setUsers(users);
     });
 
-    socket.on("user-joined", async ({ users }) => {
+    socket.on("user-joined", async ({ users, turn }) => {
+      relay.current = turn;
       setStatus("Receiver joined room");
       setUsers(users);
 
@@ -393,85 +399,67 @@ if (elapsedSeconds > 0) {
 
   const shareLink = roomId ? `${window.location.origin}?room=${roomId}` : "";
 
-  return (
-    <div style={{ padding: "2rem" }}>
-      <h1>PeerDrop</h1>
+  const sending = role === "Sender";
+  const file = sending ? selectedFile : receivedFileInfo;
+  const progress = sending ? sendProgress : receiveProgress;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(shareLink);
+      setCopyText("Copied!");
+      setTimeout(() => setCopyText("Copy link"), 2000);
+    } catch {
+      window.prompt("Copy this invite", shareLink);
+    }
+  };
 
-      {!roomId && <p role="status">{status}</p>}
-      <button disabled={!!roomId} onClick={createRoom}>Create Room</button>
-
-      {roomId && (
-        <div>
-          <p>Room ID: {roomId}</p>
-          <p>Share Link: {shareLink}</p>
-          <p>Status: {status}</p>
-          <p>Users in room: {users.length}</p>
-          <p>Your role: {role}</p>
-          <p>Peer status: {peerStatus}</p>
-          <p>Transfer Status: {transferStatus}</p>
-          <p>Hash Status: {hashStatus}</p>
-          <p>Message: {message}</p>
-        </div>
-      )}
-
-      <br />
-
-      <input
-        placeholder="Enter Room ID"
-        value={joinInput}
-        onChange={(e) => setJoinInput(e.target.value)}
-      />
-
-      <button disabled={!!roomId} onClick={joinRoom}>Join Room</button>
-
-      {roomId && role === "Sender" && (
-        <div style={{ marginTop: "2rem" }}>
-          <h3>Select File</h3>
-          <div
-  onDrop={handleDrop}
-  onDragOver={handleDragOver}
-  style={{
-    border: "2px dashed gray",
-    padding: "20px",
-    marginBottom: "10px",
-    textAlign: "center",
-  }}
->
-  <p>Drag & Drop File Here</p>
-  <input type="file" onChange={handleFileChange} />
-</div>
-
-          {selectedFile && (
-            <div>
-              <p>File: {selectedFile.name}</p>
-              <p>Size: {formatFileSize(selectedFile.size)}</p>
-              <p>Type: {selectedFile.type || "Unknown"}</p>
-             <button onClick={sendFile} disabled={isSending}>
-  {isSending ? "Sending..." : "Send File"}
-</button>
-               <p>Send Progress: {sendProgress}%</p>
-               <p>Send Speed: {sendSpeed}</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {roomId && role === "Receiver" && (
-        <div style={{ marginTop: "2rem" }}>
-          <h3>Waiting for sender to choose a file...</h3>
-          {receivedFileInfo && (
-  <div>
-    <p>Incoming file: {receivedFileInfo.name}</p>
-    <p>Size: {formatFileSize(receivedFileInfo.size)}</p>
-    <p>Type: {receivedFileInfo.mimeType}</p>
-     <p>Receive Progress: {receiveProgress}%</p>
-    <p>Receive Speed: {receiveSpeed}</p>
-  </div>
-)}
-        </div>
-      )}
-    </div>
-  );
+  return <div className="shell">
+    <header>
+      <a href="/" className="brand"><img alt="" src="/favicon.svg" width="40"/>PeerDrop</a>
+      <span className={online ? "online" : "offline"}>{online ? "Online" : "Connecting…"}</span>
+    </header>
+    <main>
+      <section>
+        <small>{roomId ? "Transfer room" : "Peer-to-peer sharing"}</small>
+        <h1>{roomId ? <>Your room<br/><em>{users.length === 2 ? "is paired." : "is open."}</em></> : <>Send files<br/><em>in a flash.</em></>}</h1>
+        <p>{roomId ? "Keep this tab open until the download finishes. Only share the invite with someone you trust." : "Move a file between two browsers. No account needed, and no file storage on our server."}</p>
+        <img className="flight" src="/flight.svg" alt=""/>
+      </section>
+      <article>
+        {!roomId ? <>
+          <h2>Send a file</h2>
+          <p>Create a room and share the link with the receiver.</p>
+          <button disabled={!online} onClick={createRoom}>Create Room <span aria-hidden="true">↗</span></button>
+          <div className="separator">or</div>
+          <form onSubmit={event => { event.preventDefault(); joinRoom(); }}>
+            <label htmlFor="code">Have a room ID?</label>
+            <input id="code" autoComplete="off" placeholder="Enter room ID" value={joinInput} onChange={event => setJoinInput(event.target.value)}/>
+            <button className="light" disabled={!online || !joinInput.trim()}>Join Room</button>
+          </form>
+          {status !== "Not connected to any room" && <p role="alert">{status}</p>}
+        </> : <>
+          <div className="row"><h2>{users.length ? role : "Joining…"}</h2><a href="/">Leave room</a></div>
+          <p role="status">{users.length === 2 ? peerStatus : online ? "Waiting for another device…" : "Reconnecting…"}</p>
+          <div className="invite">
+            <small>Room ID</small><code>{roomId}</code>
+            <button className="light" onClick={copy}>{copyText}</button>
+          </div>
+          {sending && <label className="drop" onDrop={handleDrop} onDragOver={handleDragOver}>
+            <input type="file" disabled={isSending} onChange={handleFileChange}/>
+            <strong>{selectedFile ? "Choose a different file" : "Choose a file"}</strong> or drop it here
+          </label>}
+          {!sending && !file && <p>Waiting for a file. The download starts after verification.</p>}
+          {file && <div className="file">
+            <strong>{file.name}</strong> · {formatFileSize(file.size)}
+            <progress value={progress} max="100" aria-label="Transfer progress"/>
+            <div className="row"><span>{progress}% · {sending ? sendSpeed : receiveSpeed}</span><span>{hashStatus}</span></div>
+            <p role="status">{transferStatus}</p>
+            {sending && <button onClick={sendFile} disabled={isSending || users.length !== 2}>{isSending ? "Sending…" : "Send File"}</button>}
+          </div>}
+        </>}
+      </article>
+    </main>
+    <footer><span>50 MB per file</span><span>SHA-256 verification</span><a href="https://github.com/SaurabhJ22/PeerDrop">GitHub ↗</a></footer>
+  </div>;
 }
 
 export default App;

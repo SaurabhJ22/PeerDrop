@@ -5,6 +5,17 @@ const { Server } = require("socket.io");
 
 if (process.env.NODE_ENV !== "production") require("dotenv").config();
 
+const { createHmac, randomUUID } = require("node:crypto");
+
+// Optional coturn REST credentials. Only send expiring credentials to paired peers.
+function temporaryRelay() {
+  const { TURN_URL, TURN_SHARED_SECRET } = process.env;
+  if (!TURN_SHARED_SECRET || !/^turns?:[^@\s]+$/.test(TURN_URL || "")) return;
+  const username = Math.floor(Date.now() / 1000 + 900) + ":" + randomUUID();
+  const credential = createHmac("sha1", TURN_SHARED_SECRET).update(username).digest("base64");
+  return { urls: TURN_URL, username, credential };
+}
+
 const app = express();
 app.disable("x-powered-by");
 app.get("/health", (_, res) => res.send("ok"));
@@ -37,8 +48,8 @@ io.on("connection", socket => {
     room = next;
     socket.join(room);
     const state = { roomId: id, users: members(room) };
-    socket.emit("room-joined", state);
-    if (firstJoin) socket.to(room).emit("user-joined", state);
+    socket.emit("room-joined", { ...state, turn: state.users.length === 2 ? temporaryRelay() : undefined });
+    if (firstJoin) socket.to(room).emit("user-joined", { ...state, turn: state.users.length === 2 ? temporaryRelay() : undefined });
   });
 
   for (const [event, key] of [
